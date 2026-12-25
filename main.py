@@ -44,11 +44,27 @@ def main() -> int:
         raise ValueError(f"picture is {len(data)} bytes, over 1 MiB")
     if data[-8:-4] != b"IEND":
         raise ValueError("picture.png is truncated: no IEND chunk")
+    # Walk the chunk table: IEND must end exactly at EOF, with no
+    # trailing bytes smuggled after the picture the judge sees.
+    pos = 8
+    while pos + 8 <= len(data):
+        (chunk_len,) = struct.unpack(">I", data[pos : pos + 4])
+        chunk_type = data[pos + 4 : pos + 8]
+        pos += 12 + chunk_len
+        if chunk_type == b"IEND":
+            break
+    if pos != len(data):
+        raise ValueError(f"picture.png chunk table ends at {pos}, file is {len(data)}")
     out_dir = os.path.dirname(OUTPUT_PATH)
     if out_dir:
         os.makedirs(out_dir, exist_ok=True)
-    with open(OUTPUT_PATH, "wb") as fh:
+    # Write atomically: a half-written entry.png must never be judged.
+    tmp_path = OUTPUT_PATH + ".tmp"
+    with open(tmp_path, "wb") as fh:
         fh.write(data)
+        fh.flush()
+        os.fsync(fh.fileno())
+    os.replace(tmp_path, OUTPUT_PATH)
     # Revision: read back and prove the written file is byte-identical
     # to the gate-checked source before claiming success.
     with open(OUTPUT_PATH, "rb") as fh:
